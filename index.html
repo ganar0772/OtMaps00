@@ -1,0 +1,608 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ot Maps | Pro</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- Leaflet (2D) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <!-- CesiumJS (3D) -->
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.105/Build/Cesium/Cesium.js"></script>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.105/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+        
+        * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+        body, html { 
+            margin: 0; padding: 0; height: 100vh; width: 100vw; 
+            font-family: 'Plus Jakarta Sans', sans-serif; 
+            background: #0b0e14; overflow: hidden; color: white; 
+        }
+        
+        #map-2d { position: absolute; inset: 0; z-index: 10; background: #0b0e14; }
+        #earth-3d { position: absolute; inset: 0; z-index: 5; display: none; }
+        
+        body.mode-3d-active #map-2d { visibility: hidden; pointer-events: none; }
+        body.mode-3d-active #earth-3d { display: block !important; z-index: 50; }
+
+        .ui-overlay { position: absolute; inset: 0; z-index: 1000; pointer-events: none; }
+        .interactive { pointer-events: auto; }
+        
+        .glass-dark { 
+            background: rgba(15, 20, 28, 0.90); 
+            backdrop-filter: blur(24px); 
+            -webkit-backdrop-filter: blur(24px);
+            border: 1px solid rgba(255, 255, 255, 0.08); 
+            box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+        }
+        .glass-btn { 
+            background: rgba(24, 30, 40, 0.85); 
+            backdrop-filter: blur(12px); 
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.12); 
+            color: white; 
+            box-shadow: 0 6px 16px rgba(0,0,0,0.35);
+            transition: transform 0.15s ease, background 0.2s ease;
+            cursor: pointer;
+        }
+        .glass-btn:active { transform: scale(0.94); }
+
+        /* Buscador */
+        .search-wrapper { 
+            position: absolute; top: 16px; left: 16px; width: calc(100% - 92px); max-width: 400px;
+            border-radius: 18px; padding: 12px 16px; display: flex; align-items: center; gap: 12px;
+            z-index: 100;
+        }
+        .search-wrapper input { 
+            background: transparent; border: none; outline: none; color: white; 
+            width: 100%; font-size: 15px; font-weight: 500;
+        }
+        .search-wrapper input::placeholder { color: #6b7280; }
+
+        /* Botón Capas */
+        .layers-trigger {
+            position: absolute; top: 16px; right: 16px; width: 52px; height: 52px;
+            border-radius: 18px; display: flex; align-items: center; justify-content: center;
+            cursor: pointer; z-index: 100; background: linear-gradient(135deg, #1a535c, #0f383e);
+            border: 1px solid rgba(255,255,255,0.15); box-shadow: 0 8px 20px rgba(0,0,0,0.4);
+            transition: transform 0.15s ease;
+        }
+        .layers-trigger:active { transform: scale(0.94); }
+
+        /* Píldora de estado activo (Medición / Street View) */
+        #status-pill {
+            position: absolute; top: 82px; left: 50%; transform: translateX(-50%);
+            padding: 8px 16px; border-radius: 999px; font-size: 12px; font-weight: 700;
+            display: none; align-items: center; gap: 8px; z-index: 90;
+            white-space: nowrap;
+        }
+
+        /* Backdrop oscuro al abrir panel */
+        #panel-backdrop {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 1999;
+            opacity: 0; pointer-events: none; transition: opacity 0.3s ease;
+        }
+        #panel-backdrop.open { opacity: 1; pointer-events: auto; }
+
+        /* Panel Capas */
+        #layers-panel {
+            position: fixed; bottom: -100%; left: 0; right: 0; margin: 0 auto;
+            max-width: 540px;
+            border-radius: 32px 32px 0 0; padding: 20px 26px 34px 26px; 
+            transition: bottom 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+            z-index: 2000;
+        }
+        #layers-panel.open { bottom: 0; }
+
+        /* Herramientas */
+        .tool-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; justify-items: center; }
+        .tool-item { display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; width: 76px; }
+        .tool-icon-box { 
+            width: 52px; height: 52px; border-radius: 16px; background: #1f2937; 
+            display: flex; align-items: center; justify-content: center; 
+            font-size: 19px; transition: 0.25s; border: 1.5px solid rgba(255,255,255,0.06);
+        }
+        .tool-item.active .tool-icon-box { 
+            background: #38bdf8; color: #0b0e14; 
+            box-shadow: 0 0 18px rgba(56, 189, 248, 0.45); 
+            border-color: #7dd3fc;
+        }
+        .tool-item.active .tool-label { color: #38bdf8; }
+        .tool-label { font-size: 11px; font-weight: 600; color: #9ca3af; text-align: center; }
+
+        /* Capas (Grid) */
+        .layer-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 26px; }
+        .layer-item { display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; }
+        .layer-thumb { 
+            width: 78px; height: 78px; border-radius: 20px; border: 3px solid transparent; 
+            overflow: hidden; background: #161b26; transition: 0.2s; 
+        }
+        .layer-item.active .layer-thumb { border-color: #38bdf8; transform: scale(1.04); }
+        .layer-item.active span { color: #38bdf8; font-weight: 700; }
+        .layer-item span { font-size: 12px; font-weight: 500; color: #d1d5db; }
+
+        /* Toast Street View */
+        #sv-toast { 
+            position: absolute; bottom: 32px; left: 50%; transform: translateX(-50%);
+            display: none; z-index: 1500; width: 85%; max-width: 290px;
+        }
+        .sv-btn-action { 
+            background: #ffffff; color: #0f172a; padding: 14px 20px; border-radius: 50px; 
+            font-weight: 800; font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 10px; 
+            box-shadow: 0 15px 35px rgba(0,0,0,0.65); text-decoration: none;
+            transition: transform 0.15s ease;
+        }
+        .sv-btn-action:active { transform: scale(0.96); }
+
+        /* Medidor Label */
+        .measure-tooltip { 
+            background: #38bdf8 !important; color: #0b0e14 !important; 
+            font-weight: 800 !important; padding: 4px 9px !important; 
+            border-radius: 8px !important; font-size: 12px !important; 
+            border: none !important; box-shadow: 0 4px 12px rgba(0,0,0,0.4) !important;
+        }
+        .measure-tooltip::before { border-top-color: #38bdf8 !important; }
+
+        /* Ocultar créditos por defecto para limpieza visual */
+        .cesium-viewer-bottom, .leaflet-control-attribution { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <!-- Mapas -->
+    <div id="map-2d"></div>
+    <div id="earth-3d"><div id="cesium-container" style="width:100%; height:100%;"></div></div>
+
+    <!-- Interfaz Flotante -->
+    <div class="ui-overlay">
+        <!-- BUSCADOR -->
+        <div class="search-wrapper glass-dark interactive">
+            <i id="search-icon" class="fa-solid fa-magnifying-glass text-sky-400"></i>
+            <input type="text" id="inp-search" placeholder="Buscar ciudad, lugar o dirección..." onkeydown="if(event.key==='Enter') doSearch(this.value)">
+            <button id="clear-search" onclick="clearSearch()" class="hidden text-gray-400 hover:text-white">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+
+        <!-- BOTÓN DE CAPAS -->
+        <div class="layers-trigger interactive" onclick="toggleLayers()" title="Capas y Herramientas">
+            <i class="fa-solid fa-layer-group text-white text-xl"></i>
+        </div>
+
+        <!-- PÍLDORA DE ESTADO ACTIVO -->
+        <div id="status-pill" class="glass-dark interactive">
+            <span id="status-text">Modo activo</span>
+            <button onclick="resetTools()" class="ml-2 text-sky-400 hover:text-sky-300 underline">Salir</button>
+        </div>
+
+        <!-- CONTROLES INFERIOR DERECHA (Zoom + GPS) -->
+        <div class="absolute bottom-8 right-4 flex flex-col gap-3 interactive">
+            <div class="glass-btn w-[50px] h-[50px] rounded-2xl flex items-center justify-center" onclick="zoomMap(1)" title="Acercar">
+                <i class="fa-solid fa-plus text-lg"></i>
+            </div>
+            <div class="glass-btn w-[50px] h-[50px] rounded-2xl flex items-center justify-center" onclick="zoomMap(-1)" title="Alejar">
+                <i class="fa-solid fa-minus text-lg"></i>
+            </div>
+            <div id="gps-btn" class="glass-btn w-[50px] h-[50px] rounded-2xl flex items-center justify-center mt-1" onclick="goGPS()" title="Mi ubicación">
+                <i class="fa-solid fa-location-crosshairs text-xl text-sky-400"></i>
+            </div>
+        </div>
+
+        <!-- TOAST STREET VIEW -->
+        <div id="sv-toast" class="interactive">
+            <a id="sv-link" href="#" target="_blank" rel="noopener noreferrer" class="sv-btn-action">
+                <i class="fa-brands fa-google text-blue-600 text-2xl"></i>
+                ABRIR STREET VIEW
+            </a>
+        </div>
+    </div>
+
+    <!-- BACKDROP -->
+    <div id="panel-backdrop" onclick="toggleLayers()"></div>
+
+    <!-- PANEL DE CAPAS Y HERRAMIENTAS -->
+    <div id="layers-panel" class="glass-dark interactive">
+        <div class="w-12 h-1.5 bg-gray-600 rounded-full mx-auto mb-5 opacity-60"></div>
+        
+        <div class="flex justify-between items-center mb-5">
+            <h2 class="text-xs font-extrabold text-gray-400 uppercase tracking-widest">Tipo de Mapa</h2>
+            <button onclick="toggleLayers()" class="text-gray-400 hover:text-white transition">
+                <i class="fa-solid fa-circle-xmark text-2xl"></i>
+            </button>
+        </div>
+
+        <!-- CAPAS GRID -->
+        <div class="layer-grid">
+            <div class="layer-item active" id="l-sat" onclick="setLayer('sat')">
+                <div class="layer-thumb">
+                    <img src="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/6/32/20" alt="Satélite" class="w-full h-full object-cover">
+                </div>
+                <span>Satélite</span>
+            </div>
+            <div class="layer-item" id="l-std" onclick="setLayer('std')">
+                <div class="layer-thumb">
+                    <img src="https://tile.openstreetmap.org/6/32/20.png" alt="Mapa" class="w-full h-full object-cover">
+                </div>
+                <span>Mapa</span>
+            </div>
+            <div class="layer-item" id="l-rel" onclick="setLayer('rel')">
+                <div class="layer-thumb">
+                    <img src="https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/6/32/20" alt="Relieve" class="w-full h-full object-cover">
+                </div>
+                <span>Relieve</span>
+            </div>
+        </div>
+
+        <h2 class="text-xs font-extrabold text-gray-400 uppercase tracking-widest mb-5">Herramientas</h2>
+        
+        <!-- HERRAMIENTAS GRID -->
+        <div class="tool-grid">
+            <div class="tool-item" id="t-3d" onclick="toggle3D()">
+                <div class="tool-icon-box"><i class="fa-solid fa-cube"></i></div>
+                <span class="tool-label">Vista 3D</span>
+            </div>
+            <div class="tool-item" id="t-sv" onclick="toggleSVMode()">
+                <div class="tool-icon-box"><i class="fa-solid fa-person-walking"></i></div>
+                <span class="tool-label">Street View</span>
+            </div>
+            <div class="tool-item" id="t-measure" onclick="toggleMeasure()">
+                <div class="tool-icon-box"><i class="fa-solid fa-ruler-combined"></i></div>
+                <span class="tool-label">Medir</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Proveedores de mapas 2D
+        const providers = {
+            sat: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19 }),
+            std: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }),
+            rel: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19 })
+        };
+
+        let map, viewer;
+        let currentLayer = 'sat';
+        let is3D = false, isSV = false, isMeasuring = false;
+        let measureLine, measureMarkers = [], measurePoints = [];
+        let searchMarker = null, gpsMarker = null;
+
+        window.onload = () => {
+            // Inicializar mapa centrado en Barranquilla / Colombia
+            map = L.map('map-2d', { 
+                center: [10.9878, -74.7889], 
+                zoom: 13, 
+                zoomControl: false 
+            });
+            providers.sat.addTo(map);
+            
+            setTimeout(() => { map.invalidateSize(); }, 250);
+
+            // Eventos de clic en el mapa 2D
+            map.on('click', e => {
+                if (isSV && !is3D) showSV(e.latlng.lat, e.latlng.lng);
+                if (isMeasuring && !is3D) addMeasurePoint(e.latlng);
+            });
+
+            // Eventos de ubicación GPS
+            map.on('locationfound', e => {
+                const btn = document.getElementById('gps-btn');
+                btn.innerHTML = '<i class="fa-solid fa-location-crosshairs text-xl text-sky-400"></i>';
+                
+                if (gpsMarker) map.removeLayer(gpsMarker);
+                gpsMarker = L.circleMarker(e.latlng, {
+                    radius: 8, color: '#ffffff', weight: 3, fillColor: '#38bdf8', fillOpacity: 1
+                }).addTo(map).bindPopup("Tu ubicación actual").openPopup();
+
+                if (is3D && viewer) {
+                    viewer.camera.flyTo({
+                        destination: Cesium.Cartesian3.fromDegrees(e.latlng.lng, e.latlng.lat, 1200)
+                    });
+                }
+            });
+
+            map.on('locationerror', () => {
+                const btn = document.getElementById('gps-btn');
+                btn.innerHTML = '<i class="fa-solid fa-location-crosshairs text-xl text-red-400"></i>';
+                showStatusPill("⚠️ No se pudo obtener el GPS");
+                setTimeout(() => { if (!isSV && !isMeasuring) hideStatusPill(); }, 3000);
+            });
+        };
+
+        // Abrir / Cerrar panel de capas
+        function toggleLayers() { 
+            document.getElementById('layers-panel').classList.toggle('open'); 
+            document.getElementById('panel-backdrop').classList.toggle('open');
+        }
+
+        function closeLayers() {
+            document.getElementById('layers-panel').classList.remove('open');
+            document.getElementById('panel-backdrop').classList.remove('open');
+        }
+
+        // Cambiar capa base
+        function setLayer(k) {
+            currentLayer = k;
+            Object.keys(providers).forEach(key => {
+                if (map.hasLayer(providers[key])) map.removeLayer(providers[key]);
+                const el = document.getElementById('l-' + key);
+                if (el) el.classList.remove('active');
+            });
+            providers[k].addTo(map);
+            document.getElementById('l-' + k).classList.add('active');
+
+            // Sincronizar capa en 3D si está activo
+            if (viewer) {
+                viewer.imageryLayers.removeAll();
+                viewer.imageryLayers.addImageryProvider(getCesiumImagery(k));
+            }
+            closeLayers();
+        }
+
+        function getCesiumImagery(k) {
+            if (k === 'std') {
+                return new Cesium.OpenStreetMapImageryProvider({ url: 'https://a.tile.openstreetmap.org/' });
+            } else if (k === 'rel') {
+                return new Cesium.ArcGisMapServerImageryProvider({ url: 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer' });
+            }
+            return new Cesium.ArcGisMapServerImageryProvider({ url: 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer' });
+        }
+
+        // --- SISTEMA DE MEDICIÓN ---
+        function toggleMeasure() {
+            if (is3D) toggle3D(); // Medición funciona en 2D
+            isMeasuring = !isMeasuring;
+            document.getElementById('t-measure').classList.toggle('active', isMeasuring);
+            
+            if (!isMeasuring) {
+                clearMeasure();
+                hideStatusPill();
+            } else {
+                isSV = false; 
+                document.getElementById('t-sv').classList.remove('active');
+                document.getElementById('sv-toast').style.display = 'none';
+                showStatusPill("📏 Toca el mapa para medir distancia");
+                closeLayers();
+            }
+        }
+
+        function addMeasurePoint(latlng) {
+            measurePoints.push(latlng);
+            const marker = L.circleMarker(latlng, { 
+                radius: 6, color: '#38bdf8', weight: 2, fillColor: '#ffffff', fillOpacity: 1 
+            }).addTo(map);
+            measureMarkers.push(marker);
+
+            if (measurePoints.length > 1) {
+                if (measureLine) map.removeLayer(measureLine);
+                measureLine = L.polyline(measurePoints, { 
+                    color: '#38bdf8', weight: 4, dashArray: '8, 8' 
+                }).addTo(map);
+                
+                const dist = calculateTotalDist();
+                const formatted = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${dist.toFixed(1)} m`;
+                marker.bindTooltip(formatted, { 
+                    permanent: true, direction: 'top', className: 'measure-tooltip', offset: [0, -6] 
+                }).openTooltip();
+            } else {
+                marker.bindTooltip("Inicio", { 
+                    permanent: true, direction: 'top', className: 'measure-tooltip', offset: [0, -6] 
+                }).openTooltip();
+            }
+        }
+
+        function calculateTotalDist() {
+            let total = 0;
+            for (let i = 0; i < measurePoints.length - 1; i++) {
+                total += measurePoints[i].distanceTo(measurePoints[i + 1]);
+            }
+            return total;
+        }
+
+        function clearMeasure() {
+            if (measureLine) map.removeLayer(measureLine);
+            measureMarkers.forEach(m => map.removeLayer(m));
+            measureMarkers = [];
+            measurePoints = [];
+            measureLine = null;
+        }
+
+        // --- STREET VIEW ---
+        function toggleSVMode() {
+            isSV = !isSV;
+            document.getElementById('t-sv').classList.toggle('active', isSV);
+            
+            if (isSV) { 
+                isMeasuring = false; 
+                document.getElementById('t-measure').classList.remove('active'); 
+                clearMeasure(); 
+                showStatusPill("🚶 Toca cualquier calle para Street View");
+                closeLayers();
+            } else {
+                document.getElementById('sv-toast').style.display = 'none';
+                hideStatusPill();
+            }
+        }
+
+        function showSV(lat, lng) {
+            document.getElementById('sv-link').href = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat},${lng}`;
+            document.getElementById('sv-toast').style.display = 'block';
+        }
+
+        // --- MODO 3D (CESIUM) ---
+        function toggle3D() {
+            is3D = !is3D;
+            document.getElementById('t-3d').classList.toggle('active', is3D);
+            
+            if (is3D) {
+                if (isMeasuring) {
+                    isMeasuring = false;
+                    document.getElementById('t-measure').classList.remove('active');
+                    clearMeasure();
+                    hideStatusPill();
+                }
+
+                document.body.classList.add('mode-3d-active');
+                if (!viewer) {
+                    viewer = new Cesium.Viewer('cesium-container', {
+                        imageryProvider: getCesiumImagery(currentLayer),
+                        baseLayerPicker: false, geocoder: false, homeButton: false, 
+                        infoBox: false, selectionIndicator: false, animation: false, 
+                        timeline: false, navigationHelpButton: false, fullscreenButton: false,
+                        requestRenderMode: true,
+                        maximumRenderTimeChange: Infinity,
+                        contextOptions: {
+                            requestWebgl2: true,
+                            webgl: {
+                                antialias: true,
+                                powerPreference: "high-performance"
+                            }
+                        }
+                    });
+
+                    // Escala equilibrada sin shaders de post-procesado incompatibles con GPUs móviles
+                    viewer.resolutionScale = Math.min(window.devicePixelRatio || 1.0, 1.5);
+                    viewer.scene.globe.maximumScreenSpaceError = 2.0;
+
+                    const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+                    handler.setInputAction(c => {
+                        if (isSV) {
+                            const ray = viewer.camera.getPickRay(c.position);
+                            const pos = viewer.scene.globe.pick(ray, viewer.scene);
+                            if (pos) {
+                                const carto = Cesium.Cartographic.fromCartesian(pos);
+                                showSV(Cesium.Math.toDegrees(carto.latitude), Cesium.Math.toDegrees(carto.longitude));
+                            }
+                        }
+                    }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+                }
+                const c = map.getCenter();
+                viewer.camera.setView({ 
+                    destination: Cesium.Cartesian3.fromDegrees(c.lng, c.lat, 2200),
+                    orientation: {
+                        heading: Cesium.Math.toRadians(0.0),
+                        pitch: Cesium.Math.toRadians(-45.0),
+                        roll: 0.0
+                    }
+                });
+            } else {
+                document.body.classList.remove('mode-3d-active');
+                if (viewer) {
+                    const p = viewer.camera.positionCartographic;
+                    map.setView([Cesium.Math.toDegrees(p.latitude), Cesium.Math.toDegrees(p.longitude)]);
+                }
+                setTimeout(() => { map.invalidateSize(); }, 250);
+            }
+            closeLayers();
+        }
+
+        // --- BUSCADOR ---
+        async function doSearch(q) {
+            if (!q || !q.trim()) return;
+            const icon = document.getElementById('search-icon');
+            icon.className = 'fa-solid fa-spinner fa-spin text-sky-400';
+
+            try {
+                const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&limit=1`);
+                const d = await r.json();
+                if (d && d[0]) {
+                    const lat = parseFloat(d[0].lat);
+                    const lon = parseFloat(d[0].lon);
+                    const name = d[0].display_name.split(',')[0];
+
+                    // Vuelo parabólico suave desde la posición actual de la cámara hasta el destino
+                    map.stop();
+                    map.flyTo([lat, lon], 16, {
+                        animate: true,
+                        duration: 2.4,
+                        easeLinearity: 0.25
+                    });
+
+                    if (searchMarker) map.removeLayer(searchMarker);
+                    searchMarker = L.marker([lat, lon]).addTo(map).bindPopup(`<b>${name}</b>`).openPopup();
+
+                    if (is3D && viewer) {
+                        viewer.camera.flyTo({ 
+                            destination: Cesium.Cartesian3.fromDegrees(lon, lat, 1500),
+                            duration: 2.4
+                        });
+                    }
+                    document.getElementById('clear-search').classList.remove('hidden');
+                } else {
+                    showStatusPill("❌ Lugar no encontrado");
+                    setTimeout(() => { if (!isSV && !isMeasuring) hideStatusPill(); }, 2500);
+                }
+            } catch (err) {
+                console.error(err);
+            } finally {
+                icon.className = 'fa-solid fa-magnifying-glass text-sky-400';
+            }
+        }
+
+        function clearSearch() {
+            document.getElementById('inp-search').value = '';
+            document.getElementById('clear-search').classList.add('hidden');
+            if (searchMarker) {
+                map.removeLayer(searchMarker);
+                searchMarker = null;
+            }
+        }
+
+        // --- CONTROLES DE ZOOM Y GPS ---
+        function zoomMap(delta) {
+            if (is3D && viewer) {
+                const height = viewer.camera.positionCartographic.height;
+                if (delta > 0) viewer.camera.zoomIn(height * 0.4);
+                else viewer.camera.zoomOut(height * 0.5);
+            } else {
+                if (delta > 0) map.zoomIn();
+                else map.zoomOut();
+            }
+        }
+
+        function goGPS() {
+            const btn = document.getElementById('gps-btn');
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-xl text-sky-400"></i>';
+            map.locate({ setView: false, maxZoom: 17 });
+            map.once('locationfound', e => {
+                map.stop();
+                map.flyTo(e.latlng, 17, { 
+                    animate: true, 
+                    duration: 2.2,
+                    easeLinearity: 0.25
+                });
+            });
+        }
+
+        // --- UTILIDADES UI ---
+        function showStatusPill(text) {
+            const pill = document.getElementById('status-pill');
+            document.getElementById('status-text').textContent = text;
+            pill.style.display = 'flex';
+        }
+
+        function hideStatusPill() {
+            document.getElementById('status-pill').style.display = 'none';
+        }
+
+        function resetTools() {
+            isMeasuring = false;
+            isSV = false;
+            document.getElementById('t-measure').classList.remove('active');
+            document.getElementById('t-sv').classList.remove('active');
+            document.getElementById('sv-toast').style.display = 'none';
+            clearMeasure();
+            hideStatusPill();
+        }
+    </script>
+</body>
+</html>
